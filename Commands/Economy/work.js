@@ -1,6 +1,5 @@
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const { getOrCreateWallet, addCoins, getEconomySettings } = require('../../Function/walletUtils');
-const Wallet = require('../../Schemas/Wallet');
+const { getOrCreateWallet, addCoins, claimCooldown, getEconomySettings } = require('../../Function/walletUtils');
 
 const JOBS = [
   'naprawiłeś router klientowi',
@@ -58,11 +57,17 @@ module.exports = {
     const earned = Math.floor(Math.random() * (max - min + 1)) + min;
     const job = JOBS[Math.floor(Math.random() * JOBS.length)];
 
-    await Wallet.findOneAndUpdate(
-      { guildID, userID },
-      { lastWork: new Date(now) },
-      { upsert: true }
-    );
+    const claimedWallet = await claimCooldown(guildID, userID, 'lastWork', cooldownMs, now);
+    if (!claimedWallet) {
+      const latestWallet = await getOrCreateWallet(guildID, userID);
+      const latestLast = latestWallet.lastWork ? new Date(latestWallet.lastWork).getTime() : 0;
+      const remaining = cooldownMs - (now - latestLast);
+      return interaction.reply({
+        content: `⏳ Musisz odpocząć przed kolejną pracą. Wróć za **${formatDuration(remaining)}**.`,
+        ephemeral: true,
+      });
+    }
+
     const updated = await addCoins(guildID, userID, earned);
 
     const embed = new EmbedBuilder()

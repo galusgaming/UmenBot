@@ -22,6 +22,9 @@ const ShopItem = require("../Schemas/ShopItem");
 const EconomySettings = require("../Schemas/EconomySettings");
 const { closeTicketChannel, parseTicketTopic, updateTicketTopic, syncTicketHeaderMessage, applyTicketMeta } = require("../Function/ticketUtils");
 const { recordPanelAudit } = require("../Function/panelAudit");
+const { refreshUserGuilds } = require("../Function/discordGuilds");
+
+const GUILD_ACCESS_CACHE_MS = 30 * 1000;
 
 function initWeb(client) {
   const app = express();
@@ -66,6 +69,9 @@ function initWeb(client) {
           discriminator: profile.discriminator,
           avatar: profile.avatar,
           guilds: profile.guilds || [],
+          guildsFetchedAt: Date.now(),
+          accessToken,
+          refreshToken,
         };
         return done(null, user);
       }
@@ -83,9 +89,28 @@ function initWeb(client) {
     if (req.isAuthenticated && req.isAuthenticated()) return next();
     return res.redirect("/login");
   }
-  function ensureApiAuth(req, res, next) {
-    if (req.isAuthenticated && req.isAuthenticated()) return next();
-    return res.status(401).json({ ok: false, error: "unauthorized" });
+  async function ensureApiAuth(req, res, next) {
+    if (!req.isAuthenticated || !req.isAuthenticated()) {
+      return res.status(401).json({ ok: false, error: "unauthorized" });
+    }
+
+    try {
+      const guildsFetchedAt = Number(req.user.guildsFetchedAt) || 0;
+      if (Date.now() - guildsFetchedAt >= GUILD_ACCESS_CACHE_MS) {
+        await refreshUserGuilds(req.user);
+        req.user.guildsFetchedAt = Date.now();
+      }
+      if (req.session?.passport) req.session.passport.user = req.user;
+    } catch (error) {
+      console.error("Error refreshing Discord guild access", error);
+      const expired = error.code === "discord_auth_expired";
+      return res.status(expired ? 401 : 503).json({
+        ok: false,
+        error: expired ? "discord_auth_expired" : "discord_unavailable",
+      });
+    }
+
+    return next();
   }
 
   function getManagedGuilds(user) {
@@ -150,8 +175,11 @@ function initWeb(client) {
   });
 
   api.get("/me", ensureApiAuth, (req, res) => {
+    const user = { ...req.user };
+    delete user.accessToken;
+    delete user.refreshToken;
     res.json({
-      user: req.user,
+      user,
     });
   });
 

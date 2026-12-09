@@ -1,6 +1,5 @@
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const Wallet = require('../../Schemas/Wallet');
-const { getOrCreateWallet, addCoins, getEconomySettings } = require('../../Function/walletUtils');
+const { getOrCreateWallet, addCoins, removeInventoryItem, getEconomySettings } = require('../../Function/walletUtils');
 
 const SELLBACK_RATE = 0.5; // gracz odzyskuje 50% ceny zakupu
 
@@ -32,17 +31,20 @@ module.exports = {
     const owned = inventory[idx];
     const refund = Math.floor((owned.price || 0) * SELLBACK_RATE);
 
-    await Wallet.findOneAndUpdate(
-      { guildID, userID },
-      { $pull: { inventory: { _id: owned._id } } }
-    );
+    const updatedInventory = await removeInventoryItem(guildID, userID, owned._id);
+    if (!updatedInventory) {
+      return interaction.reply({
+        content: `Nie udało się sprzedać **${owned.name}**, ponieważ ekwipunek właśnie się zmienił. Spróbuj ponownie.`,
+        ephemeral: true,
+      });
+    }
 
     if (owned.roleID) {
       try {
         const member = await interaction.guild.members.fetch(userID);
         await member.roles.remove(owned.roleID);
-      } catch (e) {
-        // rola mogła zostać już usunięta lub bot nie ma uprawnień — pomijamy
+      } catch (error) {
+        console.warn(`Could not remove role ${owned.roleID} after selling ${owned.name}`, error);
       }
     }
 

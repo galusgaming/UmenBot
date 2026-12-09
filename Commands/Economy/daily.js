@@ -1,6 +1,5 @@
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const { getOrCreateWallet, addCoins, getEconomySettings } = require('../../Function/walletUtils');
-const Wallet = require('../../Schemas/Wallet');
+const { getOrCreateWallet, addCoins, claimCooldown, getEconomySettings } = require('../../Function/walletUtils');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -43,11 +42,17 @@ module.exports = {
       });
     }
 
-    await Wallet.findOneAndUpdate(
-      { guildID, userID },
-      { lastDaily: new Date(now) },
-      { upsert: true }
-    );
+    const claimedWallet = await claimCooldown(guildID, userID, 'lastDaily', DAY_MS, now);
+    if (!claimedWallet) {
+      const latestWallet = await getOrCreateWallet(guildID, userID);
+      const latestLast = latestWallet.lastDaily ? new Date(latestWallet.lastDaily).getTime() : 0;
+      const remaining = DAY_MS - (now - latestLast);
+      return interaction.reply({
+        content: `⏳ Już odebrałeś dzisiejszą nagrodę. Wróć za **${formatDuration(remaining)}**.`,
+        ephemeral: true,
+      });
+    }
+
     const updated = await addCoins(guildID, userID, settings.dailyAmount);
 
     const embed = new EmbedBuilder()

@@ -1,6 +1,8 @@
 const Wallet = require('../Schemas/Wallet');
 const EconomySettings = require('../Schemas/EconomySettings');
 
+const COOLDOWN_FIELDS = new Set(['lastDaily', 'lastWork', 'lastRob']);
+
 async function getWallet(guildID, userID) {
   return Wallet.findOne({ guildID: String(guildID), userID: String(userID) });
 }
@@ -49,6 +51,38 @@ async function removeCoins(guildID, userID, amount) {
   );
 }
 
+async function claimCooldown(guildID, userID, field, cooldownMs, now = Date.now()) {
+  if (!COOLDOWN_FIELDS.has(field)) {
+    throw new TypeError(`Unsupported wallet cooldown field: ${field}`);
+  }
+
+  const eligibleBefore = new Date(now - cooldownMs);
+  return Wallet.findOneAndUpdate(
+    {
+      guildID: String(guildID),
+      userID: String(userID),
+      $or: [
+        { [field]: { $exists: false } },
+        { [field]: { $lte: eligibleBefore } },
+      ],
+    },
+    { $set: { [field]: new Date(now) } },
+    { new: true }
+  );
+}
+
+async function removeInventoryItem(guildID, userID, itemId) {
+  return Wallet.findOneAndUpdate(
+    {
+      guildID: String(guildID),
+      userID: String(userID),
+      'inventory._id': itemId,
+    },
+    { $pull: { inventory: { _id: itemId } } },
+    { new: true }
+  );
+}
+
 async function getEconomySettings(guildID) {
   const settings = await EconomySettings.findOne({ guildID: String(guildID) }).lean();
   return (
@@ -74,5 +108,7 @@ module.exports = {
   getOrCreateWallet,
   addCoins,
   removeCoins,
+  claimCooldown,
+  removeInventoryItem,
   getEconomySettings,
 };

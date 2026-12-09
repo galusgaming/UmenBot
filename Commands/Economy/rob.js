@@ -1,6 +1,5 @@
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const Wallet = require('../../Schemas/Wallet');
-const { getOrCreateWallet, addCoins, removeCoins, getEconomySettings } = require('../../Function/walletUtils');
+const { getOrCreateWallet, addCoins, removeCoins, claimCooldown, getEconomySettings } = require('../../Function/walletUtils');
 
 const ROB_COOLDOWN_MS = 60 * 60 * 1000; // 1 godzina
 const MIN_VICTIM_BALANCE = 50;
@@ -55,13 +54,27 @@ module.exports = {
       return interaction.reply({ content: `${target.username} nie ma wystarczająco monet, aby się opłacało go okradać.`, ephemeral: true });
     }
 
-    await Wallet.findOneAndUpdate({ guildID, userID }, { lastRob: new Date(now) }, { upsert: true });
+    const claimedWallet = await claimCooldown(guildID, userID, 'lastRob', ROB_COOLDOWN_MS, now);
+    if (!claimedWallet) {
+      const latestWallet = await getOrCreateWallet(guildID, userID);
+      const latestLast = latestWallet.lastRob ? new Date(latestWallet.lastRob).getTime() : 0;
+      return interaction.reply({
+        content: `⏳ Musisz poczekać przed kolejną próbą napadu. Wróć za **${formatDuration(ROB_COOLDOWN_MS - (now - latestLast))}**.`,
+        ephemeral: true,
+      });
+    }
 
     const success = Math.random() * 100 < settings.robSuccessChance;
 
     if (success) {
       const stolen = Math.max(1, Math.floor(victimWallet.balance * (settings.robMaxPercent / 100) * Math.random()));
-      await removeCoins(guildID, target.id, stolen);
+      const victimAfterRemoval = await removeCoins(guildID, target.id, stolen);
+      if (!victimAfterRemoval) {
+        return interaction.reply({
+          content: `Nie udało się dokończyć napadu, ponieważ stan portfela ${target.username} właśnie się zmienił.`,
+          ephemeral: true,
+        });
+      }
       const updatedRobber = await addCoins(guildID, userID, stolen);
 
       const embed = new EmbedBuilder()
